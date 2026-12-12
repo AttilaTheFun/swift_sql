@@ -1,6 +1,6 @@
 #!/bin/bash
 # The run that verified a commit (docs/CI_POLICY.md in AttilaTheFun/reviews):
-# the newest of CI's runs by hand of that commit (ci.yml, workflow_dispatch,
+# the newest of CI's runs by hand of that commit (release.yml, workflow_dispatch,
 # `run: verify` or `release`) whose `verify` job passed and that still keeps
 # its `proof` artifact. The release job asks it when Logan releases a
 # proposed release in Reviews. Only curl and Python: no gh on the runners.
@@ -24,7 +24,7 @@ get() { curl -fsSL --max-time 60 -H @"$work/auth" -H 'Accept: application/vnd.gi
 # The value a short Python expression makes of a JSON file, `j` its contents.
 read_json() { python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); exec(sys.argv[2])' "$@"; }
 
-get "$api/actions/workflows/ci.yml/runs?head_sha=$commit&event=workflow_dispatch&status=completed&per_page=50" > "$work/runs.json" \
+get "$api/actions/workflows/release.yml/runs?head_sha=$commit&event=workflow_dispatch&status=completed&per_page=50" > "$work/runs.json" \
     || { echo "GitHub didn't list ${commit:0:7}'s runs" >&2; exit 1; }
 runs="$(read_json "$work/runs.json" 'for r in sorted(j.get("workflow_runs", []), key=lambda r: r["created_at"], reverse=True): print(r["id"])')"
 for run in $runs; do
@@ -39,5 +39,5 @@ for run in $runs; do
     exit 0
 done
 # On standard error: the caller takes standard output for the run's id.
-echo "${commit:0:7} has no passed verify run whose proof GitHub keeps: run CI by hand on main with run: verify" >&2
+echo "${commit:0:7} has no passed verify run whose proof GitHub keeps: run the release workflow by hand on main with run: verify" >&2
 exit 1

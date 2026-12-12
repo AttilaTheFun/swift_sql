@@ -1,49 +1,17 @@
-name: CI
-# swift_sql's CI, as Reviews' policy for Logan's protected repositories has
-# it (AttilaTheFun/reviews, docs/CI_POLICY.md; Logan, 7 Nov 2026):
-#
-# Automated CI only builds: no test runs on its own (Logan, 7 Nov 2026).
-#
-# Pull requests from this repository's branches and main's commits build on
-# Nimbus' self-hosted runners (`[self-hosted, swift_sql-ci]`, Logan,
-# 2026-12-12: every CI job on Nimbus): single-use Linux containers of Swift's
-# image that take no fork's pull request, get no secret and no token that
-# writes. A fork's pull request builds on GitHub's runner, in Swift's image by
-# digest. The jobs run by hand stay on GitHub's runners for now (Swift 6.2's
-# image, Windows, gh), the Mac's tests with juicebox's shadow beside them
-# (AttilaTheFun/juicebox docs/ci-burn-down.md). Nothing here is signed and no
-# secret is used: the job's own token makes the draft.
-#
-# Pull requests and main's commits run on GitHub's Linux runners alone;
-# Apple's platforms build and test only at release verification
-# (tests-macos), on an `xcode-27` Mac (Logan, 13 Nov 2026: "i don't want to
-# run apple runners on every pr just release verification as they will be
-# the bottleneck").
-#
-# - A pull request runs one job, `container`, the required check: the
-#   package and its tests built on Linux with SwiftPM (the vendored
-#   amalgamation), in Swift's own image (6.4.0, by digest, as Visor's) on
-#   `ubuntu-24.04-arm`. A pull request of documentation alone stops there.
-#   A newer push cancels its run. A fork's pull request runs it too, on
-#   GitHub's runners, with no secret.
-# - Each commit on main runs `container` too, so main's head has its check.
-# - Every test runs only by hand (workflow_dispatch on main, `run`):
-#   - `verify`: the tests on GitHub's own runners: on Apple's platforms (a
-#     Mac), on Windows (Swift 6.3.2), and on Linux in Swift 6.2's own image,
-#     the oldest Swift it supports. Its last job,
-#     `verify`, keeps the `proof` artifact (no screens: each platform's
-#     result and log), and its success is the commit's tests passing. Run
-#     on a branch pushed at an earlier commit, it bisects a regression;
-#   - `release`, with `version`: verify first; only once it passes, a draft
-#     release v<version> on the commit, naming the run (propose). A library
-#     has no Alphas and no pre-releases.
-# - Logan's Release in Reviews publishes the draft, which makes its tag:
-#   `release` checks the commit is on main and was verified. Consumers pin
-#   the tag's version.
+name: release
+# swift_sql's release job (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository, each
+# doing every platform in one runner), as Reviews' policy for Logan's protected repositories has it
+# (AttilaTheFun/reviews, docs/CI_POLICY.md): every test runs only by hand (workflow_dispatch on main, `run`):
+#   - `verify`: the tests on each platform, made the `proof` artifact Reviews reads (each platform's result and log);
+#     its success is the commit verified. Run on a branch pushed at an earlier commit, it bisects a regression;
+#   - `release`, with `version`: verify first; once it passes, a draft release v<version> on the commit (propose).
+# Logan's Release in Reviews publishes the draft, which makes its tag: the `released` job checks the commit is on main
+# and was verified (tools/ci/verified_run.sh). Consumers pin the tag's version.
+# The job is `verify`, on Nimbus' `ci` runner (local/ci): the proof, the draft, and macOS's tests in juicebox beside
+# the counted ones. The exceptions, on GitHub's runners until Nimbus' image covers them: the Mac's tests (until
+# juicebox has its clean record, AttilaTheFun/juicebox docs/ci-burn-down.md), Windows' (until Wine runs Swift's
+# Windows toolchain) and Linux's on Swift 6.2, the oldest Swift supported (until the image has 6.2).
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       run:
@@ -58,14 +26,6 @@ on:
   # Logan's Release in Reviews publishes the draft, which makes its v* tag.
   release:
     types: [published]
-concurrency:
-  # A pull request's newer push cancels its older run. Every other run is a
-  # group of its own and never cancelled.
-  group: >-
-    ${{ github.event_name == 'pull_request'
-        && format('ci-pr-{0}', github.head_ref)
-        || format('ci-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   actions: read
@@ -76,99 +36,6 @@ defaults:
   run:
     shell: bash
 jobs:
-  # ---- Pull requests -------------------------------------------------------
-
-  # Linux. A pull request from a branch of this repository, and main: on
-  # Nimbus, in Swift's image.
-  container-nimbus:
-    if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, swift_sql-ci]
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      # Whether it changes anything but documentation (docs/, .notes/,
-      # Markdown). Main's commits build whatever they change.
-      - id: changes
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          [ -n "$BASE" ] || { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          files="$(git diff --name-only "$BASE" HEAD)"
-          echo "$files"
-          if printf '%s\n' "$files" | awk '!/^([Dd]ocs\/|\.notes\/)|\.md$/ { code = 1 } END { exit !code }'; then code=true; else code=false; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-      # Linux: the package and its tests built (the vendored amalgamation).
-      # They run in verify.
-      - name: Built on Linux
-        if: steps.changes.outputs.code == 'true'
-        run: |
-          swift --version
-          swift build --build-tests
-
-  # A fork's pull request: on GitHub's runner, in Swift's own image (by
-  # digest).
-  container-github:
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04-arm
-    container:
-      image: swift:6.4.0-noble@sha256:31d14d727f4451f25e29bac9c42563a098c39ac66415e8bad970f48038e38aca
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-      # The checkout belongs to the runner's user, not the container's.
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      # Whether it changes anything but documentation (docs/, .notes/,
-      # Markdown). Main's commits build whatever they change.
-      - id: changes
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          [ -n "$BASE" ] || { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          files="$(git diff --name-only "$BASE" HEAD)"
-          echo "$files"
-          if printf '%s\n' "$files" | awk '!/^([Dd]ocs\/|\.notes\/)|\.md$/ { code = 1 } END { exit !code }'; then code=true; else code=false; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-      # Linux: the package and its tests built (the vendored amalgamation).
-      # They run in verify.
-      - name: Built on Linux
-        if: steps.changes.outputs.code == 'true'
-        run: |
-          swift --version
-          swift build --build-tests
-
-  # The required check: one check named container, whichever runner built it.
-  # It passes when exactly one of the two ran and passed, the other skipped; a
-  # failed, cancelled or missing build fails it. On GitHub's runner: a fork's
-  # pull request reaches no Nimbus runner.
-  container:
-    if: always() && (github.event_name == 'pull_request' || github.event_name == 'push')
-    needs: [container-nimbus, container-github]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Built
-        env:
-          ON_NIMBUS: ${{ needs.container-nimbus.result }}
-          ON_GITHUB: ${{ needs.container-github.result }}
-        run: |
-          echo "container-nimbus: $ON_NIMBUS, container-github: $ON_GITHUB"
-          case "$ON_NIMBUS/$ON_GITHUB" in
-            success/skipped | skipped/success) exit 0 ;;
-            *) exit 1 ;;
-          esac
-
   # ---- By hand: verify -----------------------------------------------------
 
   # Each platform's tests, on GitHub's own runners (the repository is
@@ -196,22 +63,6 @@ jobs:
           name: part-macos
           path: ${{ runner.temp }}/part
           retention-days: 7
-
-  # The Mac's tests again, inside juicebox (Apple's macOS userland on Darling)
-  # in a Nimbus container: a shadow of tests-macos, by hand with it, not part
-  # of verify, until it has a clean record (AttilaTheFun/juicebox
-  # docs/ci-burn-down.md).
-  tests-macos-juicebox:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, juicebox]
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: juicebox-ci up
-      - run: juicebox-ci run -- swift test
-      - if: always()
-        run: juicebox-ci down
 
   # Windows: the vendored amalgamation, and the lock as a critical section,
   # with Swift 6.3.2 (the release the Windows VM had) on GitHub's Windows.
@@ -273,9 +124,20 @@ jobs:
   verify:
     needs: [tests-macos, tests-windows, tests-linux]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: [self-hosted, ci]
+    timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
+      # macOS's tests in juicebox, beside the counted platforms: a log of their own in the proof's logs, not counted
+      # until juicebox has its record.
+      - name: macOS's tests in juicebox (not counted yet)
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/juicebox"
+          juicebox-ci up
+          juicebox-ci run -- swift test > "$RUNNER_TEMP/juicebox/macos-juicebox.log" 2>&1 || echo "::warning::macOS's tests in juicebox failed (not counted yet)"
+      - if: always()
+        run: juicebox-ci down || true
       - uses: actions/download-artifact@v4
         with:
           pattern: part-*
@@ -323,6 +185,8 @@ jobs:
                     open(os.path.join(proof, "proof.json"), "w"), indent=2)
           print(json.dumps(platforms, indent=2))
           PY
+      - if: ${{ !cancelled() }}
+        run: '[ -s "$RUNNER_TEMP/juicebox/macos-juicebox.log" ] && cp "$RUNNER_TEMP/juicebox/macos-juicebox.log" "$RUNNER_TEMP/proof/logs/" || true'
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -346,7 +210,7 @@ jobs:
     if: >-
       always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       inputs.run == 'release' && needs.verify.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, ci]
     timeout-minutes: 5
     permissions:
       # The draft release.
@@ -369,7 +233,7 @@ jobs:
   # and kept its proof). Nothing is built or published.
   release:
     if: github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, ci]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
