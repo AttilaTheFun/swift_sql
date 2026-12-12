@@ -4,10 +4,15 @@ name: CI
 #
 # Automated CI only builds: no test runs on its own (Logan, 7 Nov 2026).
 #
-# Every job runs on GitHub's own standard runners, as every public
-# repository's does (Logan, 15 Nov 2026): nothing of Shireworks' at run
-# time, no runner of its. Nothing here is signed and no secret is used: the
-# job's own token makes the draft.
+# Pull requests from this repository's branches and main's commits build on
+# Nimbus' self-hosted runners (`[self-hosted, swift_sql-ci]`, Logan,
+# 2026-12-12: every CI job on Nimbus): single-use Linux containers of Swift's
+# image that take no fork's pull request, get no secret and no token that
+# writes. A fork's pull request builds on GitHub's runner, in Swift's image by
+# digest. The jobs run by hand stay on GitHub's runners for now (Swift 6.2's
+# image, Windows, gh), the Mac's tests with juicebox's shadow beside them
+# (AttilaTheFun/juicebox docs/ci-burn-down.md). Nothing here is signed and no
+# secret is used: the job's own token makes the draft.
 #
 # Pull requests and main's commits run on GitHub's Linux runners alone;
 # Apple's platforms build and test only at release verification
@@ -73,9 +78,46 @@ defaults:
 jobs:
   # ---- Pull requests -------------------------------------------------------
 
-  # Linux, in Swift's own image (by digest).
-  container:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+  # Linux. A pull request from a branch of this repository, and main: on
+  # Nimbus, in Swift's image.
+  container-nimbus:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, swift_sql-ci]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # Whether it changes anything but documentation (docs/, .notes/,
+      # Markdown). Main's commits build whatever they change.
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          [ -n "$BASE" ] || { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          files="$(git diff --name-only "$BASE" HEAD)"
+          echo "$files"
+          if printf '%s\n' "$files" | awk '!/^([Dd]ocs\/|\.notes\/)|\.md$/ { code = 1 } END { exit !code }'; then code=true; else code=false; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      # Linux: the package and its tests built (the vendored amalgamation).
+      # They run in verify.
+      - name: Built on Linux
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          swift --version
+          swift build --build-tests
+
+  # A fork's pull request: on GitHub's runner, in Swift's own image (by
+  # digest).
+  container-github:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04-arm
     container:
       image: swift:6.4.0-noble@sha256:31d14d727f4451f25e29bac9c42563a098c39ac66415e8bad970f48038e38aca
@@ -106,6 +148,27 @@ jobs:
           swift --version
           swift build --build-tests
 
+  # The required check: one check named container, whichever runner built it.
+  # It passes when exactly one of the two ran and passed, the other skipped; a
+  # failed, cancelled or missing build fails it. On GitHub's runner: a fork's
+  # pull request reaches no Nimbus runner.
+  container:
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'push')
+    needs: [container-nimbus, container-github]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Built
+        env:
+          ON_NIMBUS: ${{ needs.container-nimbus.result }}
+          ON_GITHUB: ${{ needs.container-github.result }}
+        run: |
+          echo "container-nimbus: $ON_NIMBUS, container-github: $ON_GITHUB"
+          case "$ON_NIMBUS/$ON_GITHUB" in
+            success/skipped | skipped/success) exit 0 ;;
+            *) exit 1 ;;
+          esac
+
   # ---- By hand: verify -----------------------------------------------------
 
   # Each platform's tests, on GitHub's own runners (the repository is
@@ -133,6 +196,22 @@ jobs:
           name: part-macos
           path: ${{ runner.temp }}/part
           retention-days: 7
+
+  # The Mac's tests again, inside juicebox (Apple's macOS userland on Darling)
+  # in a Nimbus container: a shadow of tests-macos, by hand with it, not part
+  # of verify, until it has a clean record (AttilaTheFun/juicebox
+  # docs/ci-burn-down.md).
+  tests-macos-juicebox:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, juicebox]
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: juicebox-ci up
+      - run: juicebox-ci run -- swift test
+      - if: always()
+        run: juicebox-ci down
 
   # Windows: the vendored amalgamation, and the lock as a critical section,
   # with Swift 6.3.2 (the release the Windows VM had) on GitHub's Windows.
