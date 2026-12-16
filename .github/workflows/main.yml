@@ -1,7 +1,7 @@
 # swift_sql's post-merge job (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository):
 # each commit on main built on Linux and, in juicebox, on macOS, in one job on Nimbus' `ci` runner, so main's head has
-# its check. Automated CI only builds (Logan, 7 Nov 2026): the tests run by hand (release.yml). The macOS steps don't
-# fail the job until juicebox has a clean record for them (AttilaTheFun/juicebox docs/ci-burn-down.md).
+# its check. Automated CI only builds (Logan, 7 Nov 2026): the tests run by hand (release.yml). The macOS steps
+# fail the job like Linux's (juicebox has its record: AttilaTheFun/juicebox docs/ci-burn-down.md).
 name: main
 on:
   push:
@@ -19,8 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Built on Linux
         run: swift --version && swift build --build-tests
-      - name: Built on macOS (juicebox; not failing the job until it has its record)
-        continue-on-error: true
+      - name: Built on macOS (juicebox)
         run: |
           juicebox-ci up
           juicebox-ci run -- swift build --build-tests

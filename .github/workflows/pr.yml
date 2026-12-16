@@ -2,8 +2,8 @@
 # doing every platform in one runner; "fewer bigger jobs"). One job, `pr`, the required check. Automated CI only
 # builds (Logan, 7 Nov 2026): the package and its tests built on Linux and, in juicebox, on macOS; every test runs by
 # hand (release.yml). A pull request of documentation alone (docs/, .notes/, Markdown) stops before building. A pull
-# request from a branch of this repository runs on Nimbus' `ci` runner (local/ci); its macOS steps don't fail the job
-# until juicebox has a clean record for them (AttilaTheFun/juicebox docs/ci-burn-down.md). A fork's pull request (it
+# request from a branch of this repository runs on Nimbus' `ci` runner (local/ci); its macOS steps fail the job like
+# Linux's (juicebox has its record: AttilaTheFun/juicebox docs/ci-burn-down.md). A fork's pull request (it
 # reaches no Nimbus runner) builds Linux on GitHub's runner, in Swift's image by digest. A newer push cancels its run.
 name: pr
 on:
@@ -40,9 +40,8 @@ jobs:
       - name: Built on Linux
         if: steps.changes.outputs.code == 'true' && runner.environment == 'self-hosted'
         run: swift --version && swift build --build-tests
-      - name: Built on macOS (juicebox; not failing the job until it has its record)
+      - name: Built on macOS (juicebox)
         if: steps.changes.outputs.code == 'true' && runner.environment == 'self-hosted'
-        continue-on-error: true
         run: |
           juicebox-ci up
           juicebox-ci run -- swift build --build-tests
