@@ -10,7 +10,7 @@ SQLite through it. Tagged with the stack's number at its releases
 - **A Swift package** (Bazel consumers take it through
   rules_swift_package_manager, as `@swiftpkg_swift_sql//:SwiftSQL`; its own
   MODULE.bazel and BUILD.bazel build the tests as a macOS bundle on Linux,
-  for a run by hand on Shireworks' machines: tools/ci/mac_vm_tests.sh). SQLite's compile options live in
+  by hand). SQLite's compile options live in
   `Sources/CSwiftSQL/cswiftsql.c`, not in the manifest, so every build of the
   package builds the same SQLite. Change them there.
 - **Upgrading SQLite**: replace `Sources/CSwiftSQL/amalgamation/sqlite3.h` and
@@ -34,8 +34,8 @@ SQLite through it. Tagged with the stack's number at its releases
   whose `clang` is not the Swift toolchain's, set `CC` to the toolchain's).
   CI builds and runs them on a Mac only at release verification
   (tests-macos, an `xcode-27` Mac); by hand, Bazel builds them for the Mac on Linux (`bazel build
-  --config=apple_on_linux //:SwiftSQLTests`, with a downloader config for
-  the SDK archive: tools/ci/mac_vm_tests.sh). A test file added to
+  --config=apple_on_linux //:SwiftSQLTests`, with a downloader config that
+  sends `apple-sdks.invalid` to the SDK archive's address, which `nimbus job files-url <sha256>` gives). A test file added to
   Tests/SwiftSQLTests is in both.
 - CI follows Reviews' policy (docs/CI_POLICY.md in AttilaTheFun/reviews;
   ci.yml's header has it whole). Every job runs on GitHub's own standard
@@ -44,8 +44,7 @@ SQLite through it. Tagged with the stack's number at its releases
   tests on GitHub's Linux in Swift's image; no Mac runs for a pull request
   (Logan, 13 Nov 2026) and no test runs on its own (Logan, 7 Nov 2026). The tests
   run by hand (`run: verify`) on GitHub's own runners (Logan, 8 Nov 2026): `swift test` on a Mac, on Windows (Swift 6.3.2) and
-  in Swift 6.2's image; tools/ci's lease scripts are for a run by hand on OS
-  Server's machines. A release
+  in Swift 6.2's image. A release
   proposal (`run: release` with a `version`) runs them first, then makes
   its draft.
 
