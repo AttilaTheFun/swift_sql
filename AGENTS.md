@@ -35,7 +35,8 @@ SQLite through it. Tagged with the stack's number at its releases
   CI builds and runs them on a Mac only at release verification
   (tests-macos, an `xcode-27` Mac); by hand, Bazel builds them for the Mac on Linux (`bazel build
   --config=apple_on_linux //:SwiftSQLTests`, with a downloader config that
-  sends `apple-sdks.invalid` to the SDK archive's address, which `nimbus job files-url <sha256>` gives). A test file added to
+  sends `apple-sdks.invalid` to the SDK archive's address, which `nimbus job files-url` gives for
+  its SHA-256, `b1583e60f9fd35881b5a948ce71627079877f1ced7ea231e14d3c342dd389668`). A test file added to
   Tests/SwiftSQLTests is in both.
 - CI follows Reviews' policy (docs/CI_POLICY.md in AttilaTheFun/reviews;
   ci.yml's header has it whole). Every job runs on GitHub's own standard
