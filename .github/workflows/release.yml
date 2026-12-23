@@ -7,10 +7,8 @@ name: release
 #   - `release`, with `version`: verify first; once it passes, a draft release v<version> on the commit (propose).
 # Logan's Release in Reviews publishes the draft, which makes its tag: the `released` job checks the commit is on main
 # and was verified (tools/ci/verified_run.sh). Consumers pin the tag's version.
-# The job is `verify`, on Nimbus' `ci` runner (local/ci): the proof, the draft, and macOS's tests in juicebox beside
-# the counted ones. The exceptions, on GitHub's runners until Nimbus' image covers them: the Mac's tests (until
-# juicebox has its clean record, AttilaTheFun/juicebox docs/ci-burn-down.md), Windows' (until Wine runs Swift's
-# Windows toolchain) and Linux's on Swift 6.2, the oldest Swift supported (until the image has 6.2).
+# Every job runs on Nimbus' runners: `verify` on `ci` (local/ci: Linux's tests on Swift 6.2, the oldest supported,
+# macOS's in juicebox, the proof and the draft), Windows' in a Windows VM (`ci-windows`), on Arm and as x86-64.
 on:
   workflow_dispatch:
     inputs:
@@ -38,125 +36,108 @@ defaults:
 jobs:
   # ---- By hand: verify -----------------------------------------------------
 
-  # Each platform's tests, on GitHub's own runners (the repository is
-  # public): Logan, 8 Nov 2026. Each keeps
-  # its log and how it ended as its part of the proof, whether it passed or
-  # not.
-  #
-  # Apple's: the system's SQLite, `swift test` on one of GitHub's Macs.
-  tests-macos:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: The tests
-        run: |
-          mkdir -p "$RUNNER_TEMP/part"
-          status=0
-          swift test > >(tee "$RUNNER_TEMP/part/macos.log") 2>&1 || status=$?
-          printf '%s\n' "$status" > "$RUNNER_TEMP/part/macos.status"
-          exit "$status"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: part-macos
-          path: ${{ runner.temp }}/part
-          retention-days: 7
-
-  # Windows: the vendored amalgamation, and the lock as a critical section,
-  # with Swift 6.3.2 (the release the Windows VM had) on GitHub's Windows.
+  # Windows: the vendored amalgamation, and the lock as a critical section, in
+  # a Windows VM of Nimbus' (Arm): the tests as Arm's program, then as
+  # x86-64's, which Windows on Arm runs. Each keeps its log and how it ended
+  # as its part of the proof, whether it passed or not.
   tests-windows:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
+    runs-on: [self-hosted, ci-windows]
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
     steps:
       - uses: actions/checkout@v4
-      # compnerd/gha-setup-swift v0.5.1, by its commit.
-      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f
-        with:
-          swift-version: swift-6.3.2-release
-          swift-build: 6.3.2-RELEASE
-      - name: The tests
-        shell: pwsh
+      # In cmd, whose > keeps the bytes (PowerShell's writes UTF-16).
+      - name: The tests, on Arm
         run: |
-          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/part" | Out-Null
-          swift test 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/part/windows.log"
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\part" | Out-Null
+          cmd /c "swift test > ""$env:RUNNER_TEMP\part\windows.log"" 2>&1"
           $status = $LASTEXITCODE
-          Set-Content -Path "$env:RUNNER_TEMP/part/windows.status" -Value "$status"
+          Set-Content -Path "$env:RUNNER_TEMP\part\windows.status" -Value "$status"
+          Get-Content "$env:RUNNER_TEMP\part\windows.log"
+          exit $status
+      - name: The tests, on x86-64
+        if: ${{ !cancelled() }}
+        run: |
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci\windows_x64_tests.ps1 > ""$env:RUNNER_TEMP\part\windows-x64.log"" 2>&1"
+          $status = $LASTEXITCODE
+          Set-Content -Path "$env:RUNNER_TEMP\part\windows-x64.status" -Value "$status"
+          Get-Content "$env:RUNNER_TEMP\part\windows-x64.log"
           exit $status
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: part-windows
           path: ${{ runner.temp }}/part
-          retention-days: 7
+          retention-days: 1
 
-  # Linux: the vendored amalgamation, in Swift 6.2's own image (by digest),
-  # the oldest Swift it supports.
-  tests-linux:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    container:
-      image: swift:6.2-noble@sha256:3459518b2e723a7c363d0f8cfa44fc796c77ecd8c18e92fd10e6f92dd78c0b12
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: The tests
-        run: |
-          mkdir -p "$RUNNER_TEMP/part"
-          status=0
-          swift test > >(tee "$RUNNER_TEMP/part/linux.log") 2>&1 || status=$?
-          printf '%s\n' "$status" > "$RUNNER_TEMP/part/linux.status"
-          exit "$status"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: part-linux
-          path: ${{ runner.temp }}/part
-          retention-days: 7
-
-  # The proof: no screens, each platform's result, its test and failure
-  # counts and its log (proof.json, in the shape Reviews' tab reads: a
-  # library's proof, `kind: tests`; logs/), kept as the `proof` artifact Reviews
-  # reads. It passes only when every platform's tests did: its success is
-  # the commit verified, which propose and the release job ask for.
+  # Linux's and macOS's tests, then the proof: no screens, each platform's
+  # result, its test and failure counts and its log (proof.json, in the shape
+  # Reviews' tab reads: a library's proof, `kind: tests`; logs/), kept as the
+  # `proof` artifact Reviews reads. It passes only when every platform's
+  # tests did: its success is the commit verified, which propose and the
+  # release job ask for.
   verify:
-    needs: [tests-macos, tests-windows, tests-linux]
+    needs: tests-windows
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
     runs-on: [self-hosted, ci]
     timeout-minutes: 60
+    env:
+      # The oldest Swift supported, from swift.org, by SHA-256.
+      SWIFT: swift-6.2-RELEASE
+      SWIFT_SHA256: fbb48a69ee6b39ba2b232c55bb4c42457e6b7818b4b7ada76cb657c22b0b7ba8
     steps:
       - uses: actions/checkout@v4
-      # macOS's tests in juicebox, beside the counted platforms: a log of their own in the proof's logs, not counted
-      # until juicebox has its record.
-      - name: macOS's tests in juicebox (not counted yet)
-        continue-on-error: true
+      # The vendored amalgamation. A build folder of its own: another Swift's.
+      - name: Linux's tests, on Swift 6.2
         run: |
-          mkdir -p "$RUNNER_TEMP/juicebox"
+          mkdir -p "$RUNNER_TEMP/part"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/swift.tar.gz" \
+            "https://download.swift.org/swift-6.2-release/ubuntu2404-aarch64/$SWIFT/$SWIFT-ubuntu24.04-aarch64.tar.gz"
+          echo "$SWIFT_SHA256  $RUNNER_TEMP/swift.tar.gz" | sha256sum -c --quiet -
+          tar xzf "$RUNNER_TEMP/swift.tar.gz" -C "$RUNNER_TEMP" && rm "$RUNNER_TEMP/swift.tar.gz"
+          export PATH="$RUNNER_TEMP/$SWIFT-ubuntu24.04-aarch64/usr/bin:$PATH"
+          swift --version
+          status=0
+          swift test --scratch-path "$RUNNER_TEMP/linux" 2>&1 | tee "$RUNNER_TEMP/part/linux.log" || status=$?
+          printf '%s\n' "$status" > "$RUNNER_TEMP/part/linux.status"
+          exit "$status"
+      # The system's SQLite, in juicebox.
+      - name: macOS's tests
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/part"
           juicebox-ci up
-          juicebox-ci run -- swift test > "$RUNNER_TEMP/juicebox/macos-juicebox.log" 2>&1 || echo "::warning::macOS's tests in juicebox failed (not counted yet)"
+          status=0
+          juicebox-ci run -- swift test 2>&1 | tee "$RUNNER_TEMP/part/macos.log" || status=$?
+          printf '%s\n' "$status" > "$RUNNER_TEMP/part/macos.status"
+          exit "$status"
       - if: always()
         run: juicebox-ci down || true
       - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
+        continue-on-error: true
         with:
-          pattern: part-*
-          path: ${{ runner.temp }}/parts
+          name: part-windows
+          path: ${{ runner.temp }}/part
       - name: The proof
+        if: ${{ !cancelled() }}
         env:
           COMMIT: ${{ github.sha }}
           REF: ${{ github.ref }}
           RUN: ${{ github.run_id }}
         run: |
           mkdir -p "$RUNNER_TEMP/proof/logs"
-          python3 -I - "$RUNNER_TEMP/parts" "$RUNNER_TEMP/proof" << 'PY'
+          python3 -I - "$RUNNER_TEMP/part" "$RUNNER_TEMP/proof" << 'PY'
           import json, os, re, shutil, sys
           parts, proof = sys.argv[1], sys.argv[2]
           platforms = []
-          for platform, name in (("macos", "macOS"), ("windows", "Windows"), ("linux", "Linux (Swift 6.2)")):
-              folder = os.path.join(parts, "part-" + platform)
-              log = os.path.join(folder, platform + ".log")
-              status = os.path.join(folder, platform + ".status")
+          for platform, name in (("macos", "macOS"), ("windows", "Windows (Arm)"),
+                                 ("windows-x64", "Windows (x86-64)"), ("linux", "Linux (Swift 6.2)")):
+              log = os.path.join(parts, platform + ".log")
+              status = os.path.join(parts, platform + ".status")
               entry = {"name": name}
               if not os.path.exists(status):
                   # The platform never reported: not passed.
@@ -185,22 +166,17 @@ jobs:
                     open(os.path.join(proof, "proof.json"), "w"), indent=2)
           print(json.dumps(platforms, indent=2))
           PY
-      - if: ${{ !cancelled() }}
-        run: '[ -s "$RUNNER_TEMP/juicebox/macos-juicebox.log" ] && cp "$RUNNER_TEMP/juicebox/macos-juicebox.log" "$RUNNER_TEMP/proof/logs/" || true'
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: proof
           path: ${{ runner.temp }}/proof
           retention-days: 90
-      - if: needs.tests-macos.result != 'success' || needs.tests-windows.result != 'success' || needs.tests-linux.result != 'success'
+      - name: Every platform passed
+        if: ${{ !cancelled() }}
         run: |
-          echo "::error::Not verified: macOS $MACOS, Windows $WINDOWS, Linux $LINUX (each platform's in proof.json)"
-          exit 1
-        env:
-          MACOS: ${{ needs.tests-macos.result }}
-          WINDOWS: ${{ needs.tests-windows.result }}
-          LINUX: ${{ needs.tests-linux.result }}
+          failed="$(jq -r '[.platforms[] | select(.result != "passed" or .tests == 0) | .name] | join(", ")' "$RUNNER_TEMP/proof/proof.json")"
+          [ -z "$failed" ] || { echo "::error::Not verified: $failed (each platform's in proof.json)"; exit 1; }
 
   # ---- By hand: a release proposed -----------------------------------------
 

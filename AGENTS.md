@@ -30,24 +30,22 @@ SQLite through it. Tagged with the stack's number at its releases
 - **The Swift layer stays thin**: no ORM, no query builder, no Foundation.
   New API wraps a C call or two and keeps `Database` `Sendable` with
   `Connection`/`Statement`/`Row` confined to their closures.
-- Tests: `swift test` (macOS), and `swift test` in a Linux container (CI's `swift:6.2-noble`; in an image
+- Tests: `swift test`, on macOS and on Linux (in an image
   whose `clang` is not the Swift toolchain's, set `CC` to the toolchain's).
-  CI builds and runs them on a Mac only at release verification
-  (tests-macos, an `xcode-27` Mac); by hand, Bazel builds them for the Mac on Linux (`bazel build
+  By hand, Bazel builds them for the Mac on Linux (`bazel build
   --config=apple_on_linux //:SwiftSQLTests`, with a downloader config that
   sends `apple-sdks.invalid` to the SDK archive's address, which `nimbus job files-url` gives for
   its SHA-256, `b1583e60f9fd35881b5a948ce71627079877f1ced7ea231e14d3c342dd389668`). A test file added to
   Tests/SwiftSQLTests is in both.
-- CI follows Reviews' policy (docs/CI_POLICY.md in AttilaTheFun/reviews;
-  ci.yml's header has it whole). Every job runs on GitHub's own standard
-  runners, none on Shireworks' (a public repository: Logan, 15 Nov 2026).
-  A pull request's one check, `container`, builds the package and its
-  tests on GitHub's Linux in Swift's image; no Mac runs for a pull request
-  (Logan, 13 Nov 2026) and no test runs on its own (Logan, 7 Nov 2026). The tests
-  run by hand (`run: verify`) on GitHub's own runners (Logan, 8 Nov 2026): `swift test` on a Mac, on Windows (Swift 6.3.2) and
-  in Swift 6.2's image. A release
-  proposal (`run: release` with a `version`) runs them first, then makes
-  its draft.
+- CI runs on Nimbus' runners (Logan, 2026-12-20), a fork's pull request
+  excepted, whose one check runs on GitHub's Linux in Swift's image. A pull
+  request's check, `pr`, and `main` after a merge build the package and its
+  tests on Linux and, in juicebox, on macOS; no test runs on its own (Logan,
+  7 Nov 2026). The tests run by hand (release.yml, `run: verify`): on Linux
+  with Swift 6.2, the oldest supported; on macOS in juicebox; and in a
+  Windows VM, on Arm and, as Windows on Arm runs them, on x86-64
+  (`tools/ci/windows_x64_tests.ps1`). A release proposal (`run: release`
+  with a `version`) runs them first, then makes its draft.
 
 ## The repository's icon
 
