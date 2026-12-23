@@ -3,9 +3,13 @@
 #
 # Swift's Arm toolchain for Windows has x86-64's SDK and test libraries, and
 # its runtime as a merge module for apps' installers (Redistributables). The
-# runtime is taken out of that, so nothing is downloaded. SwiftPM's default
-# build system ignores --triple (Swift 6.4.2: it builds for Arm and says
-# nothing), so the older one builds, and the program's processor is checked.
+# runtime is taken out of that, so nothing is downloaded.
+#
+# It relies on SwiftPM's older build system (--build-system native), which is
+# deprecated: the default one ignores --triple (Swift 6.4.2: it builds for Arm
+# and says nothing), so the program's processor is checked too. Once the
+# default one honours --triple, delete this script if `swift test --triple
+# x86_64-unknown-windows-msvc` then builds and runs the tests by itself.
 $ErrorActionPreference = 'Stop'
 $scratch = Join-Path $env:RUNNER_TEMP 'x64'
 $runtime = Join-Path $env:RUNNER_TEMP 'x64-runtime'
