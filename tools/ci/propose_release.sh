@@ -59,6 +59,8 @@ print(json.dumps([r for p in sys.argv[1:] for r in json.load(open(p))]))' "$work
     echo "Release proposed: $version, of ${GITHUB_SHA:0:7}."
     echo
     echo "Verified by $run (its tests, and the proof as its \`proof\` artifact)."
+    echo
+    echo "Windows' tests ran under Wine, which stands in for Windows' own file system and locks and, on x86-64, its C runtime."
 } > "$work/notes.md"
 
 # A release of this tag already: a draft is brought up to date, a published
