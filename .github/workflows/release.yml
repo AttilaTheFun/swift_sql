@@ -8,7 +8,7 @@ name: release
 # Logan's Release in Reviews publishes the draft, which makes its tag: the `released` job checks the commit is on main
 # and was verified (tools/ci/verified_run.sh). Consumers pin the tag's version.
 # Every job runs on Nimbus' runners: `verify` on `ci` (local/ci: Linux's tests on Swift 6.2, the oldest supported,
-# macOS's in juicebox, the proof and the draft), Windows' in a Windows VM (`ci-windows`), on Arm and as x86-64.
+# macOS's in juicebox, Windows' under Wine, on Arm and as x86-64, the proof and the draft).
 on:
   workflow_dispatch:
     inputs:
@@ -36,52 +36,14 @@ defaults:
 jobs:
   # ---- By hand: verify -----------------------------------------------------
 
-  # Windows: the vendored amalgamation, and the lock as a critical section, in
-  # a Windows VM of Nimbus' (Arm): the tests as Arm's program, then as
-  # x86-64's, which Windows on Arm runs. Each keeps its log and how it ended
-  # as its part of the proof, whether it passed or not.
-  tests-windows:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, ci-windows]
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: powershell
-    steps:
-      - uses: actions/checkout@v4
-      # In cmd, whose > keeps the bytes (PowerShell's writes UTF-16).
-      - name: The tests, on Arm
-        run: |
-          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\part" | Out-Null
-          cmd /c "swift test > ""$env:RUNNER_TEMP\part\windows.log"" 2>&1"
-          $status = $LASTEXITCODE
-          Set-Content -Path "$env:RUNNER_TEMP\part\windows.status" -Value "$status"
-          Get-Content "$env:RUNNER_TEMP\part\windows.log"
-          exit $status
-      - name: The tests, on x86-64
-        if: ${{ !cancelled() }}
-        run: |
-          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\ci\windows_x64_tests.ps1 > ""$env:RUNNER_TEMP\part\windows-x64.log"" 2>&1"
-          $status = $LASTEXITCODE
-          Set-Content -Path "$env:RUNNER_TEMP\part\windows-x64.status" -Value "$status"
-          Get-Content "$env:RUNNER_TEMP\part\windows-x64.log"
-          exit $status
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: part-windows
-          path: ${{ runner.temp }}/part
-          retention-days: 1
-
-  # Linux's and macOS's tests, then the proof: no screens, each platform's
+  # Linux's, macOS's and Windows' tests, then the proof: no screens, each platform's
   # result, its test and failure counts and its log (proof.json, in the shape
   # Reviews' tab reads: a library's proof, `kind: tests`; logs/), kept as the
   # `proof` artifact Reviews reads. It passes only when every platform's
   # tests did: its success is the commit verified, which propose and the
   # release job ask for.
   verify:
-    needs: tests-windows
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, ci]
     timeout-minutes: 60
     env:
@@ -116,12 +78,11 @@ jobs:
           exit "$status"
       - if: always()
         run: juicebox-ci down || true
-      - uses: actions/download-artifact@v4
+      # The vendored amalgamation, and the lock as a critical section: built here for Windows on Arm and on x86-64, and
+      # run under Wine (tools/ci/windows_tests/README.md). It leaves each one's log and status, passed or not.
+      - name: Windows' tests
         if: ${{ !cancelled() }}
-        continue-on-error: true
-        with:
-          name: part-windows
-          path: ${{ runner.temp }}/part
+        run: swift run --package-path tools/ci/windows_tests windows_tests . "$RUNNER_TEMP/part"
       - name: The proof
         if: ${{ !cancelled() }}
         env:
