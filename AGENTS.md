@@ -37,15 +37,16 @@ SQLite through it. Tagged with the stack's number at its releases
   sends `apple-sdks.invalid` to the SDK archive's address, which `nimbus job files-url` gives for
   its SHA-256, `b1583e60f9fd35881b5a948ce71627079877f1ced7ea231e14d3c342dd389668`). A test file added to
   Tests/SwiftSQLTests is in both.
-- CI runs on Nimbus' runners (Logan, 2026-12-20), a fork's pull request
-  excepted, whose one check runs on GitHub's Linux in Swift's image. A pull
-  request's check, `pr`, and `main` after a merge build the package and its
-  tests on Linux and, in juicebox, on macOS; no test runs on its own (Logan,
-  7 Nov 2026). The tests run by hand (release.yml, `run: verify`): on Linux
-  with Swift 6.2, the oldest supported; on macOS in juicebox; and for
-  Windows, built on Linux and run under Wine, on Arm and on x86-64
-  (`tools/ci/windows_tests`, its README.md). A release proposal (`run: release`
-  with a `version`) runs them first, then makes its draft.
+- CI is one job before a merge (`pr`, the required check), one after
+  (`main`) and one for a release (`release`), all on Nimbus' `ci` runner; a
+  fork's pull request runs nothing, so nobody merges one directly. `pr` and
+  `main` build the package and its tests on Linux and, in juicebox, on macOS;
+  no test runs on its own (Logan, 7 Nov 2026). The tests run in `release`, by
+  hand with a `version`: on Linux with Swift 6.2, the oldest supported; on
+  macOS in juicebox; and for Windows, built on Linux and run under Wine, on
+  Arm and on x86-64 (`tools/ci/windows_tests`, its README.md). On main it
+  then makes the draft release; from another branch it's a trial and drafts
+  nothing.
 
 ## The repository's icon
 
