@@ -42,9 +42,9 @@ SQLite through it. Tagged with the stack's number at its releases
   request's check, `pr`, and `main` after a merge build the package and its
   tests on Linux and, in juicebox, on macOS; no test runs on its own (Logan,
   7 Nov 2026). The tests run by hand (release.yml, `run: verify`): on Linux
-  with Swift 6.2, the oldest supported; on macOS in juicebox; and in a
-  Windows VM, on Arm and, as Windows on Arm runs them, on x86-64
-  (`tools/ci/windows_x64_tests.ps1`). A release proposal (`run: release`
+  with Swift 6.2, the oldest supported; on macOS in juicebox; and for
+  Windows, built on Linux and run under Wine, on Arm and on x86-64
+  (`tools/ci/windows_tests`, its README.md). A release proposal (`run: release`
   with a `version`) runs them first, then makes its draft.
 
 ## The repository's icon
