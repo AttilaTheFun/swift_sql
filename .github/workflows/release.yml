@@ -1,189 +1,106 @@
+# swift_sql's release job, by hand: the tests on Linux with Swift 6.2 (the oldest supported), on macOS (juicebox), and
+# for Windows; their results the release's proof, compared with the release before's; then, on main
+# alone, a draft release with both, which the owner publishes in Shireworks. From another branch it's a trial: everything
+# but the draft (at an earlier commit, it bisects a regression). Publishing starts no job.
+# One pre-merge, one post-merge and one release job per repository, each on Nimbus' one CI image (`[self-hosted, ci]`:
+# Linux, and macOS in juicebox); none on GitHub's runners.
+# Windows' tests are built on Linux and run under Wine, on Arm and as x86-64 (tools/ci/windows_tests/README.md).
+# It signs nothing and fetches no secret: the draft is made with the job's own token.
 name: release
-# swift_sql's release job (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository, each
-# doing every platform in one runner), as Reviews' policy for Logan's protected repositories has it
-# (AttilaTheFun/reviews, docs/CI_POLICY.md): every test runs only by hand (workflow_dispatch on main, `run`):
-#   - `verify`: the tests on each platform, made the `proof` artifact Reviews reads (each platform's result and log);
-#     its success is the commit verified. Run on a branch pushed at an earlier commit, it bisects a regression;
-#   - `release`, with `version`: verify first; once it passes, a draft release v<version> on the commit (propose).
-# Logan's Release in Reviews publishes the draft, which makes its tag: the `released` job checks the commit is on main
-# and was verified (tools/ci/verified_run.sh). Consumers pin the tag's version.
-# Every job runs on Nimbus' runners: `verify` on `ci` (local/ci: Linux's tests on Swift 6.2, the oldest supported,
-# macOS's in juicebox, Windows' under Wine, on Arm and as x86-64, the proof and the draft).
 on:
   workflow_dispatch:
     inputs:
-      run:
-        description: "verify: the tests on every platform. release: verify, then a draft release of version."
-        type: choice
-        options: [verify, release]
-        default: verify
       version:
-        description: "release: the version proposed, MAJOR.MINOR.PATCH"
-        type: string
-        required: false
-  # Logan's Release in Reviews publishes the draft, which makes its v* tag.
-  release:
-    types: [published]
+        description: "The version to propose (N.N.N)"
+        required: true
+# One at a time, none cancelled.
+concurrency:
+  group: release
+  cancel-in-progress: false
 permissions:
   contents: read
-  actions: read
-# Every step in bash with pipefail (GitHub's `bash --noprofile --norc -eo
-# pipefail {0}`): its default, `bash -e {0}`, takes a pipe's last status, so
-# a failing command piped into tee or grep would pass.
 defaults:
   run:
     shell: bash
+env:
+  # tests-proof, proof-diff and release, by tag (AttilaTheFun/build_tools), and the tag's commit, checked after the clone.
+  BUILD_TOOLS_VERSION: v0.15.0
+  BUILD_TOOLS_COMMIT: e0725657c5313c3da7d64e132813a38253252660
+  # The oldest Swift supported, from swift.org, by SHA-256.
+  SWIFT: swift-6.2-RELEASE
+  SWIFT_SHA256: fbb48a69ee6b39ba2b232c55bb4c42457e6b7818b4b7ada76cb657c22b0b7ba8
 jobs:
-  # ---- By hand: verify -----------------------------------------------------
-
-  # Linux's, macOS's and Windows' tests, then the proof: no screens, each platform's
-  # result, its test and failure counts and its log (proof.json, in the shape
-  # Reviews' tab reads: a library's proof, `kind: tests`; logs/), kept as the
-  # `proof` artifact Reviews reads. It passes only when every platform's
-  # tests did: its success is the commit verified, which propose and the
-  # release job ask for.
-  verify:
-    if: github.event_name == 'workflow_dispatch'
+  release:
     runs-on: [self-hosted, ci]
-    timeout-minutes: 60
+    timeout-minutes: 120
+    permissions:
+      # The draft and its assets.
+      contents: write
     env:
-      # The oldest Swift supported, from swift.org, by SHA-256.
-      SWIFT: swift-6.2-RELEASE
-      SWIFT_SHA256: fbb48a69ee6b39ba2b232c55bb4c42457e6b7818b4b7ada76cb657c22b0b7ba8
+      VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      # The vendored amalgamation. A build folder of its own: another Swift's.
-      - name: Linux's tests, on Swift 6.2
+      # Its tags too, for the notes. No token kept in .git, which the tests and macOS see.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: The version
         run: |
-          mkdir -p "$RUNNER_TEMP/part"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the version is N.N.N"; exit 1; }
+          # The rest is for a proposal: a trial, from another branch, drafts nothing.
+          [ "$GITHUB_REF" = refs/heads/main ] || exit 0
+          newest="$(git tag --list 'v[0-9]*' --sort=-v:refname | sed -n 1p)"
+          [ "$newest" != "v$VERSION" ] && [ "$(printf '%s\n' "$newest" "v$VERSION" | sort -V | tail -1)" = "v$VERSION" ] \
+            || { echo "::error::v$VERSION is not newer than $newest"; exit 1; }
+      # The vendored amalgamation. A build folder of its own: another Swift's.
+      - name: Linux, on Swift 6.2
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/swift.tar.gz" \
             "https://download.swift.org/swift-6.2-release/ubuntu2404-aarch64/$SWIFT/$SWIFT-ubuntu24.04-aarch64.tar.gz"
           echo "$SWIFT_SHA256  $RUNNER_TEMP/swift.tar.gz" | sha256sum -c --quiet -
           tar xzf "$RUNNER_TEMP/swift.tar.gz" -C "$RUNNER_TEMP" && rm "$RUNNER_TEMP/swift.tar.gz"
           export PATH="$RUNNER_TEMP/$SWIFT-ubuntu24.04-aarch64/usr/bin:$PATH"
           swift --version
-          status=0
-          swift test --scratch-path "$RUNNER_TEMP/linux" 2>&1 | tee "$RUNNER_TEMP/part/linux.log" || status=$?
-          printf '%s\n' "$status" > "$RUNNER_TEMP/part/linux.status"
-          exit "$status"
-      # The system's SQLite, in juicebox.
-      - name: macOS's tests
-        if: ${{ !cancelled() }}
+          swift test --scratch-path "$RUNNER_TEMP/linux" 2>&1 | tee "$RUNNER_TEMP/logs/linux.log"
+      # The system's SQLite.
+      - name: macOS (juicebox)
         run: |
-          mkdir -p "$RUNNER_TEMP/part"
           juicebox-ci up
-          status=0
-          juicebox-ci run -- swift test 2>&1 | tee "$RUNNER_TEMP/part/macos.log" || status=$?
-          printf '%s\n' "$status" > "$RUNNER_TEMP/part/macos.status"
-          exit "$status"
+          juicebox-ci run -- swift test 2>&1 | tee "$RUNNER_TEMP/logs/macos.log"
       - if: always()
         run: juicebox-ci down || true
-      # The vendored amalgamation, and the lock as a critical section: built here for Windows on Arm and on x86-64, and
-      # run under Wine (tools/ci/windows_tests/README.md). It leaves each one's log and status, passed or not.
-      - name: Windows' tests
-        if: ${{ !cancelled() }}
-        run: swift run --package-path tools/ci/windows_tests windows_tests . "$RUNNER_TEMP/part"
+      # The vendored amalgamation, and the lock as a critical section.
+      - name: Windows, on Arm and as x86-64 (Wine)
+        run: swift run --package-path tools/ci/windows_tests windows_tests . "$RUNNER_TEMP/logs"
+      - name: The shared tools
+        run: |
+          tools="$RUNNER_TEMP/build_tools"
+          git clone --quiet --depth 1 --branch "$BUILD_TOOLS_VERSION" https://github.com/AttilaTheFun/build_tools.git "$tools"
+          [ "$(git -C "$tools" rev-parse HEAD)" = "$BUILD_TOOLS_COMMIT" ] || { echo "::error::build_tools $BUILD_TOOLS_VERSION isn't $BUILD_TOOLS_COMMIT"; exit 1; }
+          for product in tests-proof proof-diff release; do swift build -c release --package-path "$tools" --product "$product"; done
+          swift build -c release --package-path "$tools" --show-bin-path >> "$GITHUB_PATH"
       - name: The proof
-        if: ${{ !cancelled() }}
         env:
-          COMMIT: ${{ github.sha }}
-          REF: ${{ github.ref }}
-          RUN: ${{ github.run_id }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/proof/logs"
-          python3 -I - "$RUNNER_TEMP/part" "$RUNNER_TEMP/proof" << 'PY'
-          import json, os, re, shutil, sys
-          parts, proof = sys.argv[1], sys.argv[2]
-          platforms = []
-          for platform, name in (("macos", "macOS"), ("windows", "Windows (Arm)"),
-                                 ("windows-x64", "Windows (x86-64)"), ("linux", "Linux (Swift 6.2)")):
-              log = os.path.join(parts, platform + ".log")
-              status = os.path.join(parts, platform + ".status")
-              entry = {"name": name}
-              if not os.path.exists(status):
-                  # The platform never reported: not passed.
-                  entry.update(result="failed", tests=0, failures=0)
-                  platforms.append(entry)
-                  continue
-              code = int(open(status).read().strip() or "1")
-              text = open(log, errors="replace").read() if os.path.exists(log) else ""
-              # XCTest's "Executed 42 tests, with 1 failure", or Swift
-              # Testing's "Test run with 42 tests failed after … with 1 issue".
-              executed = re.findall(r"Executed (\d+) tests?, with (\d+) failures?", text)
-              testing = re.findall(r"Test run with (\d+) tests? (?:passed|failed)[^\n]*?(?:with (\d+) issues?)?", text)
-              if executed:
-                  tests, failures = int(executed[-1][0]), int(executed[-1][1])
-              elif testing:
-                  tests, failures = int(testing[-1][0]), int(testing[-1][1] or 0)
-              else:
-                  tests, failures = 0, 0
-              entry.update(result="passed" if code == 0 else "failed", tests=tests, failures=failures)
-              if os.path.exists(log):
-                  shutil.copy(log, os.path.join(proof, "logs", platform + ".log"))
-                  entry["log"] = "logs/" + platform + ".log"
-              platforms.append(entry)
-          json.dump({"commit": os.environ["COMMIT"], "ref": os.environ["REF"],
-                     "run": int(os.environ["RUN"]), "kind": "tests", "platforms": platforms},
-                    open(os.path.join(proof, "proof.json"), "w"), indent=2)
-          print(json.dumps(platforms, indent=2))
-          PY
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: proof
-          path: ${{ runner.temp }}/proof
-          retention-days: 90
-      - name: Every platform passed
-        if: ${{ !cancelled() }}
-        run: |
-          failed="$(jq -r '[.platforms[] | select(.result != "passed" or .tests == 0) | .name] | join(", ")' "$RUNNER_TEMP/proof/proof.json")"
-          [ -z "$failed" ] || { echo "::error::Not verified: $failed (each platform's in proof.json)"; exit 1; }
-
-  # ---- By hand: a release proposed -----------------------------------------
-
-  # The draft release, once verify passed (tools/ci/propose_release.sh).
-  propose:
-    needs: verify
-    if: >-
-      always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      inputs.run == 'release' && needs.verify.result == 'success'
-    runs-on: [self-hosted, ci]
-    timeout-minutes: 5
-    permissions:
-      # The draft release.
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-      # Untrusted text reaches the shell through env, never ${{ }} in run.
-      - env:
+          # proof-diff reads the release before's proof.zip.
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-        run: tools/ci/propose_release.sh "$VERSION"
-
-  # ---- Released ------------------------------------------------------------
-
-  # Logan's Release in Reviews: the tag's commit must be on main and
-  # verified (tools/ci/verified_run.sh: a run by hand whose verify passed
-  # and kept its proof). Nothing is built or published.
-  release:
-    if: github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, ci]
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - name: The release is a main commit
-        run: git merge-base --is-ancestor HEAD origin/main || { echo "::error::$GITHUB_REF_NAME's commit is not on main"; exit 1; }
-      - name: The release was verified
+        run: |
+          mkdir -p "$RUNNER_TEMP/files"
+          tests-proof --out "$RUNNER_TEMP/proof" --zip "$RUNNER_TEMP/files/proof.zip" --app swift_sql --version "$VERSION" \
+            "linux=Linux (Swift 6.2)=$RUNNER_TEMP/logs/linux.log" "macos=macOS 27 (juicebox)=$RUNNER_TEMP/logs/macos.log" \
+            "windows=Windows (Arm, Wine)=$RUNNER_TEMP/logs/windows.log" "windows-x64=Windows (x86-64, Wine)=$RUNNER_TEMP/logs/windows-x64.log"
+          proof-diff make "$RUNNER_TEMP/files/proof.zip" --out "$RUNNER_TEMP/files/proof-diff.json"
+      # The notes: each commit's title since the release before, for someone to edit, then where it was proposed from.
+      - name: The notes
+        run: |
+          before="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          git log --no-merges --format='- %s' ${before:+"$before..HEAD"} > "$RUNNER_TEMP/notes.md"
+          printf '\nProposed from %s by run %s. Its proof (proof.zip) is its tests on Linux, macOS and Windows (Arm and x86-64, under Wine), compared with the release before (proof-diff.json). Wine stands in for Windows'"'"' own file system and locks and, on x86-64, its C runtime.\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" >> "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      # A release is only ever of main.
+      - name: The draft
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        # An assignment, so that the script's failure fails the step (an
-        # echo of its output would pass whatever it said).
         run: |
-          run="$(tools/ci/verified_run.sh "$(git rev-parse HEAD)")" \
-            || { echo "::error::$GITHUB_REF_NAME's commit was not verified: no release"; exit 1; }
-          echo "Verified by run $run"
+          release draft "$VERSION" --kind release --notes "$RUNNER_TEMP/notes.md" --app SwiftSQL --commit "$GITHUB_SHA"
+          release attach "v$VERSION" "$RUNNER_TEMP/files"
