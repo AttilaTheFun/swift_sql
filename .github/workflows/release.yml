@@ -70,7 +70,10 @@ jobs:
         run: juicebox-ci down || true
       # The vendored amalgamation, and the lock as a critical section.
       - name: Windows, on Arm and as x86-64 (Wine)
-        run: swift run --package-path tools/ci/windows_tests windows_tests . "$RUNNER_TEMP/logs"
+        run: |
+          swift run --package-path tools/ci/windows_tests windows_tests . "$RUNNER_TEMP/logs"
+          # Windows ends its lines in CRLF, which build_tools 0.15.0's tests-proof can't read (build_tools#42).
+          sed -i 's/\r$//' "$RUNNER_TEMP/logs/windows.log" "$RUNNER_TEMP/logs/windows-x64.log"
       - name: The shared tools
         run: |
           tools="$RUNNER_TEMP/build_tools"
